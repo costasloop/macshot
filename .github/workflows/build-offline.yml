@@ -51,8 +51,8 @@ jobs:
             MARKETING_VERSION="4.4.0-offline" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS="OFFLINE" \
-            MACSHOT_BUNDLE_ID="com.sw33tlie.macshot.offline" \
-            MACSHOT_PRODUCT_NAME="macshot Offline" \
+            PRODUCT_BUNDLE_IDENTIFIER="com.sw33tlie.macshot.offline" \
+            PRODUCT_NAME="macshot Offline" \
             INFOPLIST_KEY_CFBundleDisplayName="macshot Offline" \
             INFOPLIST_KEY_CFBundleName="macshot Offline" \
             build
@@ -84,6 +84,10 @@ jobs:
           find "$APP/Contents" -name "*.app" -print0 | while IFS= read -r -d '' helper; do
             codesign --force --sign - "$helper"
           done
+          AUTOUPDATE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate"
+          if [ -f "$AUTOUPDATE" ]; then
+            codesign --force --sign - "$AUTOUPDATE"
+          fi
           find "$APP/Contents" -name "*.dylib" -print0 | while IFS= read -r -d '' f; do
             codesign --force --sign - "$f"
           done
