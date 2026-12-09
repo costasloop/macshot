@@ -15,9 +15,13 @@ enum TranslationService {
 
     static var provider: TranslationProvider {
         get {
+            #if OFFLINE
+            return .apple
+            #else
             if let raw = UserDefaults.standard.string(forKey: "translationProvider"),
                let p = TranslationProvider(rawValue: raw) { return p }
             return .google  // Google by default — Apple requires language pack downloads
+            #endif
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "translationProvider") }
     }
@@ -151,11 +155,19 @@ enum TranslationService {
             return
         }
 
+        #if OFFLINE
+        if #available(macOS 15.0, *) {
+            translateBatchApple(texts: texts, targetLang: targetLang, completion: completion)
+        } else {
+            completion(.failure(TranslationError.appleTranslation("Offline translation requires macOS 15 or later.")))
+        }
+        #else
         if #available(macOS 15.0, *), provider == .apple {
             translateBatchApple(texts: texts, targetLang: targetLang, completion: completion)
         } else {
             translateBatchGoogle(texts: texts, targetLang: targetLang, completion: completion)
         }
+        #endif
     }
 
     // MARK: - Google Translate (unofficial endpoint)

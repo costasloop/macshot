@@ -1,0 +1,117 @@
+name: Build Hardened Offline App
+
+on:
+  push:
+    branches:
+      - offline-hardened
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  build-offline:
+    runs-on: macos-26
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Select Xcode 26
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XC" ]; then XC=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1); fi
+          echo "Using $XC"
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+
+      - name: Resolve SPM packages and build offline app
+        run: |
+          xcodebuild \
+            -project macshot.xcodeproj \
+            -scheme macshot \
+            -configuration Release \
+            -derivedDataPath build-offline \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            -resolvePackageDependencies
+
+          xcodebuild \
+            -project macshot.xcodeproj \
+            -scheme macshot \
+            -configuration Release \
+            -derivedDataPath build-offline \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="4.4.0-offline" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="OFFLINE" \
+            MACSHOT_BUNDLE_ID="com.sw33tlie.macshot.offline" \
+            MACSHOT_PRODUCT_NAME="macshot Offline" \
+            INFOPLIST_KEY_CFBundleDisplayName="macshot Offline" \
+            INFOPLIST_KEY_CFBundleName="macshot Offline" \
+            build
+
+      - name: Strip online URL schemes and Sparkle feed from Info.plist
+        run: |
+          python3 << 'PYEOF'
+          import plistlib
+          from pathlib import Path
+
+          plist_path = Path("build-offline/Build/Products/Release/macshot Offline.app/Contents/Info.plist")
+          plist = plistlib.loads(plist_path.read_bytes())
+          plist["SUEnableAutomaticChecks"] = False
+          plist["CFBundleURLTypes"] = [
+              item for item in plist.get("CFBundleURLTypes", [])
+              if item.get("CFBundleURLName") != "Google OAuth"
+          ]
+          plist_path.write_bytes(plistlib.dumps(plist))
+          PYEOF
+
+      - name: Ad-hoc sign with hardened sandbox entitlements
+        run: |
+          APP="build-offline/Build/Products/Release/macshot Offline.app"
+          ENTITLEMENTS="macshot/macshot.entitlements"
+
+          find "$APP/Contents" -name "*.xpc" -print0 | while IFS= read -r -d '' xpc; do
+            codesign --force --sign - "$xpc"
+          done
+          find "$APP/Contents" -name "*.app" -print0 | while IFS= read -r -d '' helper; do
+            codesign --force --sign - "$helper"
+          done
+          find "$APP/Contents" -name "*.dylib" -print0 | while IFS= read -r -d '' f; do
+            codesign --force --sign - "$f"
+          done
+          find "$APP/Contents" -name "*.framework" -print0 | while IFS= read -r -d '' f; do
+            codesign --force --sign - "$f"
+          done
+
+          codesign --force --sign - --entitlements "$ENTITLEMENTS" "$APP"
+          codesign --verify --deep --strict "$APP"
+          codesign -d --entitlements :- "$APP"
+
+      - name: Package zip artifact
+        run: |
+          mkdir -p dist
+          cp macshot/macshot.entitlements dist/macshot-offline.entitlements
+          ditto -c -k --sequesterRsrc --keepParent \
+            "build-offline/Build/Products/Release/macshot Offline.app" \
+            "dist/macshot-offline-app.zip"
+          shasum -a 256 dist/macshot-offline-app.zip
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/macshot-offline-app.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macshot-offline-hardened
+          path: dist/
+          retention-days: 7
